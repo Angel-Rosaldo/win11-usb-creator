@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Win11 USB Creator
+Comment=Crea memorias USB de instalación de Windows 11
+Exec=win11-usb-creator
+Icon=drive-removable-media-usb
+Terminal=false
+Categories=System;Utility;
+StartupWMClass=Win11-usb-creator
