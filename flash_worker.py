@@ -13,6 +13,7 @@ que ambos procesos aplican exactamente los mismos criterios.
 import json
 import os
 import signal
+import struct
 import subprocess
 import sys
 import tempfile
@@ -128,6 +129,45 @@ def analyze_files(files):
             raise FlashError(f"{path} supera el límite de 4 GiB de FAT32 "
                              "y no se puede dividir.")
     return wim if too_big else None
+
+
+def missing_bytes(path):
+    """Bytes que le faltan a la ISO según el tamaño que declara su propio UDF.
+
+    Devuelve 0 si está completa o si no se puede saber.
+    """
+    def sector(fh, number):
+        fh.seek(number * 2048)
+        return fh.read(2048).ljust(2048, b"\0")
+
+    expected = 0
+    with open(path, "rb") as fh:
+        anchor = sector(fh, 256)
+        if struct.unpack_from("<H", anchor)[0] == 2:
+            length, start = struct.unpack_from("<II", anchor, 16)
+            for number in range(start, start + min(length // 2048, 64)):
+                descriptor = sector(fh, number)
+                tag = struct.unpack_from("<H", descriptor)[0]
+                if tag == 5:  # Partition Descriptor
+                    first, blocks = struct.unpack_from("<II", descriptor, 188)
+                    expected = max(expected, (first + blocks) * 2048)
+                elif tag == 8:  # Terminating Descriptor
+                    break
+    return max(0, expected - os.path.getsize(path))
+
+
+def check_readable(root, files):
+    """Lee el final de cada archivo: si la ISO está cortada, falla aquí."""
+    for path, size in files.items():
+        try:
+            with open(os.path.join(root, path), "rb") as fh:
+                fh.seek(max(0, size - 4096))
+                complete = len(fh.read(4096)) == min(size, 4096)
+        except OSError:
+            complete = False
+        if not complete:
+            raise FlashError(f"La ISO está incompleta o dañada: no se puede leer "
+                             f"{path}. Descárgala de nuevo. No se modificó la memoria.")
 
 
 def scan_tree(root):
@@ -308,6 +348,7 @@ def flash(iso, dev):
         mount_iso(iso, iso_mnt)
         files = scan_tree(iso_mnt)
         split_wim = analyze_files(files)
+        check_readable(iso_mnt, files)
         total = sum(files.values())
         needed = int(total * 1.02) + 64 * 1024**2
         if int(node["size"]) < needed:

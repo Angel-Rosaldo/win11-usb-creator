@@ -234,6 +234,12 @@ class App(tk.Tk):
 
         def work():
             try:
+                missing = fw.missing_bytes(path)
+                if missing:
+                    raise fw.FlashError(
+                        f"ISO INCOMPLETA: faltan {missing / 1e9:.2f} GB. Descárgala de "
+                        "nuevo en un disco con espacio que no sea FAT32 (máx. 4 GB "
+                        "por archivo).")
                 files = inspect_iso(path)
                 if files is None:
                     result = ("", AMBER, "No se pudo analizar aquí (instala 7-Zip para "
@@ -330,7 +336,7 @@ class App(tk.Tk):
             problem = "Faltan dependencias; consulta el registro."
         elif not iso:
             problem = "Selecciona una ISO de Windows 11."
-        elif self.iso_error:
+        elif self.iso_error and not self.verdict:  # un hash oficial manda
             problem = self.iso_error
         elif not device:
             problem = "Selecciona la memoria USB de destino."

@@ -1,6 +1,7 @@
 """python3 -m unittest tests.test_unit   (sin root ni USB)"""
 import hashlib
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -72,6 +73,37 @@ class Iso(unittest.TestCase):
                       {**BASE, "otro.bin": 5 * GIB}):
             with self.assertRaises(fw.FlashError):
                 fw.analyze_files(files)
+
+
+class Truncated(unittest.TestCase):
+    def make(self, sectors):
+        data = bytearray(sectors * 2048)
+        struct.pack_into("<H", data, 256 * 2048, 2)
+        struct.pack_into("<II", data, 256 * 2048 + 16, 3 * 2048, 32)
+        struct.pack_into("<H", data, 33 * 2048, 5)
+        struct.pack_into("<II", data, 33 * 2048 + 188, 257, 743)  # acaba en 1000
+        struct.pack_into("<H", data, 34 * 2048, 8)
+        fh = tempfile.NamedTemporaryFile()
+        self.addCleanup(fh.close)
+        fh.write(data)
+        fh.flush()
+        return fh.name
+
+    def test_missing_bytes(self):
+        self.assertEqual(fw.missing_bytes(self.make(1000)), 0)
+        self.assertEqual(fw.missing_bytes(self.make(1001)), 0)
+        self.assertEqual(fw.missing_bytes(self.make(600)), 400 * 2048)
+        with tempfile.NamedTemporaryFile() as empty:
+            self.assertEqual(fw.missing_bytes(empty.name), 0)
+
+    def test_check_readable(self):
+        with tempfile.TemporaryDirectory() as root:
+            with open(os.path.join(root, "a"), "wb") as fh:
+                fh.write(b"x" * 5000)
+            open(os.path.join(root, "vacio"), "w").close()
+            fw.check_readable(root, {"a": 5000, "vacio": 0})
+            with self.assertRaises(fw.FlashError):
+                fw.check_readable(root, {"a": 9000})
 
 
 class Hashes(unittest.TestCase):
