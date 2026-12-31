@@ -398,8 +398,8 @@ class App(tk.Tk):
         self.refresh_usb()
         if code == 0:
             self.set_bar(100)
-            self.set_status("USB listo. Ya puedes retirarlo.", GREEN)
-            messagebox.showinfo("Terminado", "La memoria USB de Windows 11 está lista.")
+            self.set_status("USB listo y verificado. Ya puedes retirarlo.", GREEN)
+            messagebox.showinfo("Terminado", "La memoria USB de Windows 11 está lista y verificada.")
             return
         self.set_bar(0)
         error = self.worker_error

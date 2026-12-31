@@ -106,6 +106,25 @@ class Truncated(unittest.TestCase):
                 fw.check_readable(root, {"a": 9000})
 
 
+class Verify(unittest.TestCase):
+    def test_same_content(self):
+        with tempfile.TemporaryDirectory() as root:
+            data = bytearray(os.urandom(3 * 1024 * 1024 + 5))
+            paths = [os.path.join(root, n) for n in "abcd"]
+            for path in paths[:2]:
+                with open(path, "wb") as fh:
+                    fh.write(data)
+            self.assertTrue(fw.same_content(paths[0], paths[1]))
+            data[2_500_000] ^= 1
+            with open(paths[2], "wb") as fh:
+                fh.write(data)
+            self.assertFalse(fw.same_content(paths[0], paths[2]))
+            with open(paths[2], "wb") as fh:
+                fh.write(data[:100])
+            self.assertFalse(fw.same_content(paths[0], paths[2]))
+            self.assertFalse(fw.same_content(paths[0], paths[3]))
+
+
 class Hashes(unittest.TestCase):
     def test_official_list(self):
         known = gui.load_official_hashes()

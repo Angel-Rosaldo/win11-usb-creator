@@ -243,8 +243,8 @@ def mount_iso(iso, target):
     run(["mount", "-o", "loop,ro,nosuid,nodev", iso, target])
 
 
-def mount_usb(part, target):
-    run(["mount", "-t", "vfat", "-o", "nosuid,nodev,noexec,flush", part, target])
+def mount_usb(part, target, mode="rw"):
+    run(["mount", "-t", "vfat", "-o", mode + ",nosuid,nodev,noexec,flush", part, target])
 
 
 def unmount_all(dev):
@@ -287,31 +287,32 @@ def cleanup_mount(path):
 
 
 # --------------------------------------------------------------------------
-# Progreso real: bytes que el kernel ya escribió en el dispositivo
+# Progreso real: bytes que el kernel ya escribió o leyó en el dispositivo
 # --------------------------------------------------------------------------
-class WriteMonitor:
-    """Traduce los sectores escritos en el USB a un porcentaje entre lo y hi.
+class DeviceMonitor:
+    """Traduce los sectores escritos (o leídos) en el USB a un porcentaje entre lo y hi.
 
     Medir en el dispositivo evita el «100 %» falso de cuando los datos siguen
     en la caché y sync todavía tarda minutos.
     """
 
-    def __init__(self, dev, total, lo, hi):
+    def __init__(self, dev, total, lo, hi, reading=False):
         self.stat = f"/sys/class/block/{os.path.basename(dev)}/stat"
         self.total, self.lo, self.hi = max(total, 1), lo, hi
+        self.field = 2 if reading else 6  # columnas de /sys/.../stat
         self.message = ""
         self.stop = threading.Event()
         self.thread = threading.Thread(target=self._loop, daemon=True)
 
-    def _written(self):
+    def _bytes(self):
         with open(self.stat) as fh:
-            return int(fh.read().split()[6]) * 512
+            return int(fh.read().split()[self.field]) * 512
 
     def _loop(self):
         try:
-            start = self._written()
+            start = self._bytes()
             while not self.stop.wait(1):
-                done = min(self._written() - start, self.total)
+                done = min(self._bytes() - start, self.total)
                 pct = self.lo + (self.hi - self.lo) * done / self.total
                 progress(pct, f"{self.message} ({done / 1e9:.1f} de "
                               f"{self.total / 1e9:.1f} GB)")
@@ -377,7 +378,7 @@ def flash(iso, dev):
         run(["udevadm", "settle"])
         mount_usb(part, usb_mnt)
 
-        with WriteMonitor(dev, total, 12, 97) as mon:
+        with DeviceMonitor(dev, total, 12, 65) as mon:
             mon.message = "Copiando archivos"
             progress(12, "Copiando archivos...")
             cmd = ["rsync", "-r", "--times", "--modify-window=2"]
@@ -394,13 +395,22 @@ def flash(iso, dev):
             mon.message = "Vaciando la caché; no retires la memoria"
             run(["sync", "-f", usb_mnt])
 
-        progress(98, "Comprobando el resultado...")
         check_result(files, scan_tree(usb_mnt), split_wim)
+
+        # Se desmonta y se vacía la caché para leer lo que de verdad quedó
+        # grabado en la memoria y no la copia que Linux conserva en RAM.
+        progress(66, "Preparando la verificación...")
+        unmount_all(dev)
+        drop_device_cache(dev)
+        mount_usb(part, usb_mnt, "ro")
+        with DeviceMonitor(dev, total, 66, 99, reading=True) as mon:
+            mon.message = "Verificando la memoria"
+            verify_copy(iso_mnt, usb_mnt, files, split_wim)
     finally:
         cleanup_mount(usb_mnt)
         cleanup_mount(iso_mnt)
     unmount_all(dev)
-    progress(100, "USB listo. Ya puedes retirarlo.")
+    progress(100, "USB listo y verificado. Ya puedes retirarlo.")
 
 
 def check_result(src, dst, split_wim):
@@ -410,6 +420,54 @@ def check_result(src, dst, split_wim):
             raise FlashError(f"Falta o está incompleto en el USB: {path}")
     if split_wim and "sources/install.swm" not in dst:
         raise FlashError("No se generó sources/install.swm.")
+
+
+def drop_device_cache(dev):
+    run(["blockdev", "--flushbufs", dev])
+    with open("/proc/sys/vm/drop_caches", "w") as fh:
+        fh.write("3")
+
+
+def bad_usb(path):
+    return FlashError(f"La memoria USB no guardó bien {path}. Puede estar defectuosa "
+                      "o tener una capacidad falsa: no la uses y prueba con otra.")
+
+
+def same_content(src, dst):
+    """Compara byte a byte. Un fallo al leer dst cuenta como diferencia."""
+    with open(src, "rb") as a:
+        try:
+            with open(dst, "rb") as b:
+                while True:
+                    check_cancel()
+                    expected = a.read(1024 * 1024)
+                    try:
+                        actual = b.read(1024 * 1024)
+                    except OSError:
+                        return False
+                    if expected != actual:
+                        return False
+                    if not expected:
+                        return True
+        except FileNotFoundError:
+            return False
+
+
+def verify_copy(iso_mnt, usb_mnt, files, split_wim):
+    for path in files:
+        if path != split_wim and not same_content(os.path.join(iso_mnt, path),
+                                                  os.path.join(usb_mnt, path)):
+            raise bad_usb(path)
+    if split_wim:
+        # Las partes no existen en la ISO: se comprueban con los SHA-1 del WIM.
+        folder = os.path.join(usb_mnt, os.path.dirname(split_wim))
+        try:
+            run(["wimlib-imagex", "verify", os.path.join(folder, "install.swm"),
+                 "--ref=" + os.path.join(folder, "install*.swm")])
+        except Cancelled:
+            raise
+        except FlashError:
+            raise bad_usb("install.swm") from None
 
 
 def main():

@@ -23,7 +23,7 @@ has() { command -v "$1" >/dev/null 2>&1; }
 has_tk() { [ -x /usr/bin/python3 ] && /usr/bin/python3 -c 'import tkinter' 2>/dev/null; }
 
 missing_tools() {
-    for tool in lsblk wipefs parted mkfs.vfat rsync wimlib-imagex pkexec udevadm; do
+    for tool in lsblk wipefs blockdev parted mkfs.vfat rsync wimlib-imagex pkexec udevadm; do
         has "$tool" || printf '%s ' "$tool"
     done
     has_tk || printf 'python3-tkinter '

@@ -36,6 +36,11 @@ Cuando Microsoft publique otra versión, añade sus hashes a ese archivo; mientr
 tanto, una ISO nueva aparecerá como no válida aunque sea auténtica. También las
 creadas con la Media Creation Tool y las ediciones Enterprise/LTSC.
 
+## Verificación de la memoria
+
+Al terminar de grabar, la aplicación vacía la caché, relee toda la memoria y la
+compara con la ISO. Así detecta memorias defectuosas o de capacidad falsa.
+
 ## Límites
 
 - Solo UEFI x64; no arranca en modo BIOS heredado ni en ARM64.
