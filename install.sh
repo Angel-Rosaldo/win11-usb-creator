@@ -8,6 +8,8 @@ set -eu
 
 REPO=Angel-Rosaldo/win11-usb-creator
 BRANCH=main
+FILES="gui.py flash_worker.py iso_hashes.txt packaging/win11-usb-creator.desktop
+packaging/io.github.win11usbcreator.policy"
 LIB=/usr/lib/win11-usb-creator
 BIN=/usr/bin/win11-usb-creator
 POLICY=/usr/share/polkit-1/actions/io.github.win11usbcreator.policy
@@ -64,19 +66,26 @@ Instálalas con el gestor de paquetes de tu distribución y repite el comando."
     has 7z || has 7zz || say "Aviso: sin 7-Zip la ISO se analizará al grabar, no al elegirla."
 }
 
+download() {
+    if has wget; then wget -q --tries=3 --timeout=30 -O "$2" "$1"
+    elif has curl; then curl -fsSL --retry 3 --connect-timeout 30 "$1" -o "$2"
+    else die "Falta wget o curl."
+    fi
+}
+
+# Los archivos se bajan del mismo servidor que este script y no de github.com,
+# que algunas redes bloquean por separado.
 fetch_source() {
-    has tar || die "Falta tar."
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    url=https://github.com/$REPO/archive/refs/heads/$BRANCH.tar.gz
-    say "Descargando $url"
-    if has curl; then curl -fsSL "$url" -o "$tmp/src.tar.gz"
-    elif has wget; then wget -qO "$tmp/src.tar.gz" "$url"
-    else die "Falta curl o wget."
-    fi || die "No se pudo descargar el proyecto."
-    mkdir "$tmp/src"
-    tar -xzf "$tmp/src.tar.gz" -C "$tmp/src" --strip-components=1
-    src=$tmp/src
+    src=$tmp
+    mkdir "$src/packaging"
+    base=https://raw.githubusercontent.com/$REPO/$BRANCH
+    say "Descargando la aplicación de $base"
+    for f in $FILES; do
+        download "$base/$f" "$src/$f" && [ -s "$src/$f" ] ||
+            die "No se pudo descargar $f. Revisa tu conexión y repite el comando."
+    done
 }
 
 remove() {
@@ -99,8 +108,7 @@ main() {
     src=
     if [ -f "$0" ]; then src=$(cd "$(dirname "$0")" && pwd); fi
     [ -n "$src" ] && [ -f "$src/gui.py" ] && [ -f "$src/flash_worker.py" ] || fetch_source
-    for f in gui.py flash_worker.py iso_hashes.txt packaging/win11-usb-creator.desktop \
-             packaging/io.github.win11usbcreator.policy; do
+    for f in $FILES; do
         [ -f "$src/$f" ] || die "Falta el archivo $f."
     done
     say "Instalando la aplicación..."
